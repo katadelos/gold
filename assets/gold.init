@@ -1,0 +1,19 @@
+#!/bin/sh
+case "$1" in
+start)
+    if [ -f /mnt/us/emergency.sh ]; then
+        /bin/sh /mnt/us/emergency.sh
+    fi
+    exec >>/var/local/gold/boot.log 2>&1
+    # Interrupted setup needs the framework, which starts after this hook.
+    if [ -f /var/local/gold/installing ]; then
+        (
+            /var/local/gold/bin/gold repair || exit $?
+            /var/local/gold/bin/gold oxygen resume
+        ) </dev/null &
+        exit 0
+    fi
+    /var/local/gold/bin/gold repair || exit $?
+    /var/local/gold/bin/gold oxygen resume </dev/null &
+    ;;
+esac

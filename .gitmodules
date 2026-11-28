@@ -1,0 +1,9 @@
+[submodule "vendor/openlipc"]
+	path = vendor/openlipc
+	url = git@github.com:arkq/openlipc.git
+[submodule "vendor/libubox"]
+	path = vendor/libubox
+	url = git@github.com:openwrt/libubox.git
+[submodule "vendor/cjson"]
+	path = vendor/cjson
+	url = git@github.com:DaveGamble/cJSON.git
