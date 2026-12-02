@@ -23,6 +23,8 @@ struct command {
     char *buffer;
     size_t capacity;
     size_t used;
+    program_output callback;
+    void *user;
     int status;
     int error;
     bool exited;
@@ -104,6 +106,10 @@ static void command_output(struct uloop_fd *output, unsigned events) {
         finish_command(command);
         return;
     }
+    if (command->callback) {
+        command->callback(bytes, (size_t)count, command->user);
+        return;
+    }
     if ((size_t)count >= command->capacity - command->used ||
         memchr(bytes, 0, (size_t)count)) {
         close_output(command);
@@ -115,13 +121,16 @@ static void command_output(struct uloop_fd *output, unsigned events) {
     command->buffer[command->used] = 0;
 }
 
-static void execute_command(char *const arguments[], int stream[2]) {
+static void execute_command(char *const arguments[],
+                            int stream[2],
+                            bool capture_stderr) {
     int input = open("/dev/null", O_RDONLY);
     int output = stream[1] >= 0 ? stream[1] : STDERR_FILENO;
 
     signal(SIGPIPE, SIG_DFL);
     if (setpgid(0, 0) || input < 0 || dup2(input, STDIN_FILENO) < 0 ||
-        dup2(output, STDOUT_FILENO) < 0) {
+        dup2(output, STDOUT_FILENO) < 0 ||
+        (capture_stderr && dup2(output, STDERR_FILENO) < 0)) {
         _exit(126);
     }
     if (input != STDIN_FILENO) {
@@ -135,51 +144,59 @@ static void execute_command(char *const arguments[], int stream[2]) {
     _exit(127);
 }
 
-int run_program_timeout(char *const arguments[],
-                        unsigned seconds,
-                        size_t capacity,
-                        char *output) {
+static int run_command(char *const arguments[],
+                       unsigned seconds,
+                       size_t capacity,
+                       char *output,
+                       program_output callback,
+                       void *user) {
     struct command command = {
         .process.cb = command_exited,
         .output = {.fd = -1, .cb = command_output},
         .deadline.cb = command_timeout,
         .buffer = output,
         .capacity = capacity,
-        .eof = output == NULL,
+        .callback = callback,
+        .user = user,
+        .eof = output == NULL && callback == NULL,
     };
     int stream[2] = {-1, -1};
     bool cancelled = uloop_cancelled;
 
-    if (!seconds || seconds > MAX_COMMAND_TIMEOUT || (output && !capacity)) {
+    if (!seconds || seconds > MAX_COMMAND_TIMEOUT || (output && !capacity) ||
+        (output && callback)) {
         errno = EINVAL;
         return -1;
     }
-    if (output && pipe(stream)) {
+    if ((output || callback) && pipe(stream)) {
         return -1;
     }
     command.process.pid = fork();
     if (!command.process.pid) {
-        execute_command(arguments, stream);
+        execute_command(arguments, stream, callback != NULL);
     }
     if (command.process.pid < 0) {
         int error = errno;
 
-        if (output) {
+        if (output || callback) {
             close(stream[0]);
             close(stream[1]);
         }
         errno = error;
         return -1;
     }
-    if (output) {
+    if (output || callback) {
         close(stream[1]);
         command.output.fd = stream[0];
-        output[0] = 0;
+        if (output) {
+            output[0] = 0;
+        }
     }
     setpgid(command.process.pid, command.process.pid);
     uloop_process_add(&command.process);
     uloop_timeout_set(&command.deadline, (int)seconds * 1000);
-    if (output && uloop_fd_add(&command.output, ULOOP_READ | ULOOP_ERROR_CB)) {
+    if ((output || callback) &&
+        uloop_fd_add(&command.output, ULOOP_READ | ULOOP_ERROR_CB)) {
         cancel_command(&command, errno);
     }
     while (!command_complete(&command)) {
@@ -200,6 +217,24 @@ int run_program_timeout(char *const arguments[],
         return -1;
     }
     return WIFEXITED(command.status) && !WEXITSTATUS(command.status) ? 0 : -1;
+}
+
+int run_program_timeout(char *const arguments[],
+                        unsigned seconds,
+                        size_t capacity,
+                        char *output) {
+    return run_command(arguments, seconds, capacity, output, NULL, NULL);
+}
+
+int run_program_stream_timeout(char *const arguments[],
+                               unsigned seconds,
+                               program_output callback,
+                               void *user) {
+    if (!callback) {
+        errno = EINVAL;
+        return -1;
+    }
+    return run_command(arguments, seconds, 0, NULL, callback, user);
 }
 
 int run_program(char *const arguments[], size_t capacity, char *output) {

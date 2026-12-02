@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "cJSON.h"
@@ -49,6 +50,15 @@ struct installer {
     enum pairing_request pairing;
     int connection_lock, install_lock;
     enum setup_action action;
+};
+
+struct sdk_progress {
+    const struct installer *installer;
+    char line[256];
+    size_t used;
+    time_t last_update;
+    bool shown;
+    bool display_failed;
 };
 
 static void progress(const char *stage, const char *message) {
@@ -130,9 +140,56 @@ static int install_progress(const struct installer *installer,
     return display_status("Setting up your Kindle", detail, DISPLAY_INSTALL);
 }
 
+static void show_sdk_package(struct sdk_progress *state) {
+    char package[81];
+    char detail[256];
+    struct timespec now;
+
+    if (state->installer->pairing == PAIRING_ABSENT ||
+        state->display_failed ||
+        (sscanf(state->line, "Installing %80[a-zA-Z0-9+._-]", package) != 1 &&
+         sscanf(state->line, "Configuring %80[a-zA-Z0-9+._-]", package) != 1)) {
+        return;
+    }
+    if (clock_gettime(CLOCK_MONOTONIC, &now)) {
+        return;
+    }
+    if (state->shown && now.tv_sec - state->last_update < 1) {
+        return;
+    }
+    snprintf(detail,
+             sizeof(detail),
+             "%s %s\n\nThis may take a few minutes.",
+             !strncmp(state->line, "Installing ", 11) ? "Installing"
+                                                       : "Setting up",
+             package);
+    state->display_failed =
+        display_status("Setting up your Kindle", detail, DISPLAY_INSTALL) != 0;
+    state->last_update = now.tv_sec;
+    state->shown = true;
+}
+
+static void sdk_output(const char *bytes, size_t count, void *user) {
+    struct sdk_progress *state = user;
+
+    fwrite(bytes, 1, count, stderr);
+    for (size_t i = 0; i < count; i++) {
+        char character = bytes[i];
+
+        if (character == '\n' || character == '\r') {
+            state->line[state->used] = 0;
+            show_sdk_package(state);
+            state->used = 0;
+        } else if (state->used < sizeof(state->line) - 1) {
+            state->line[state->used++] = character;
+        }
+    }
+}
+
 static const char *install_sdk(const struct installer *installer) {
     char sdk[PATH_MAX], script[PATH_MAX];
     char *arguments[] = {"/bin/sh", script, "--offline", sdk, NULL};
+    struct sdk_progress state = {.installer = installer};
 
     if (join_path(installer->request.directory, "sdk", sdk) ||
         join_path(sdk, "install", script)) {
@@ -145,11 +202,14 @@ static const char *install_sdk(const struct installer *installer) {
         return "Cannot display installation progress";
     }
     /* KMC remains usable if the offline SDK fails or power is lost here. */
-    if (run_program_timeout(arguments,
-                            installer->bundle.sdk_timeout,
-                            0,
-                            NULL)) {
+    if (run_program_stream_timeout(arguments,
+                                   installer->bundle.sdk_timeout,
+                                   sdk_output,
+                                   &state)) {
         return "Offline SDK installation failed";
+    }
+    if (state.display_failed) {
+        return "Cannot display installation progress";
     }
     return mounted_userstore() == 1 ? NULL : "User storage became unavailable";
 }
