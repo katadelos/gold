@@ -17,13 +17,6 @@ struct display {
     FBInkOTConfig text;
 };
 
-struct display_text {
-    const char *text;
-    unsigned size_px;
-    unsigned top;
-    bool bold;
-};
-
 enum {
     DISPLAY_MARGIN_DIVISOR = 10,
     TITLE_SIZE_DIVISOR = 19,
@@ -31,7 +24,8 @@ enum {
     DETAIL_SIZE_DIVISOR = 28,
     DETAIL_TOP_PERCENT = 44,
     STAGE_SIZE_DIVISOR = 38,
-    STAGE_TOP_PERCENT = 78,
+    BAR_TOP_PERCENT = 68,
+    FOOTER_TOP_PERCENT = 92,
     PERCENT_SCALE = 100,
 };
 
@@ -67,12 +61,7 @@ static int draw_status(struct display *display,
                        const char *title,
                        const char *detail,
                        enum display_stage stage) {
-    static const char *const stages[] = {
-        "",
-        "1 of 3  Prepare",
-        "2 of 3  Install",
-        "3 of 3  Connect",
-    };
+    static const char *const labels[] = {"Prepare", "Install", "Connect"};
     int status = prepare_display(display);
 
     if (status < 0) {
@@ -80,37 +69,113 @@ static int draw_status(struct display *display,
     }
     unsigned width = display->state.view_width;
     unsigned height = display->state.view_height;
-    const struct display_text lines[] = {
-        {title, width / TITLE_SIZE_DIVISOR, height / TITLE_TOP_DIVISOR, true},
-        {detail,
-         width / DETAIL_SIZE_DIVISOR,
-         height * DETAIL_TOP_PERCENT / PERCENT_SCALE,
-         false},
-        {stages[stage],
-         width / STAGE_SIZE_DIVISOR,
-         height * STAGE_TOP_PERCENT / PERCENT_SCALE,
-         false},
+    unsigned x = width / DISPLAY_MARGIN_DIVISOR;
+    unsigned y = height / 7;
+    unsigned w = width / DISPLAY_MARGIN_DIVISOR;
+    unsigned h = w * 7 / 5;
+    unsigned pen = width / 300;
+    const struct {
+        FBInkRect rect;
+        unsigned char shade;
+    } reader[] = {
+        {{x + pen, y, w - 2 * pen, h}, 0},
+        {{x, y + pen, w, h - 2 * pen}, 0},
+        {{x + pen, y + pen, w - 2 * pen, h - 2 * pen}, 255},
+        {{x + 4 * pen, y + 4 * pen, w - 8 * pen, h - 12 * pen}, 238},
+        {{x + 7 * pen, y + 11 * pen, w - 14 * pen, pen}, 153},
+        {{x + 7 * pen, y + 15 * pen, w - 14 * pen, pen}, 153},
+        {{x + 7 * pen, y + 19 * pen, w - 19 * pen, pen}, 153},
+        {{x + w / 2 - 3 * pen, y + h - 5 * pen, 6 * pen, pen}, 0},
     };
-    size_t count =
-        stage == DISPLAY_IDLE ? ARRAY_SIZE(lines) - 1 : ARRAY_SIZE(lines);
 
-    for (size_t i = 0; i < count; i++) {
-        const struct display_text *line = &lines[i];
-
-        display->text.style = line->bold ? FNT_BOLD : FNT_REGULAR;
-        display->text.size_px = line->size_px;
-        display->text.margins.top = line->top;
+    display->text.style = FNT_BOLD;
+    display->text.size_px = width / TITLE_SIZE_DIVISOR;
+    display->text.margins.top = height / TITLE_TOP_DIVISOR;
+    status = fbink_print_ot(display->descriptor,
+                            title,
+                            &display->text,
+                            &display->config,
+                            NULL);
+    display->config.is_cleared = false;
+    for (size_t i = 0; i < ARRAY_SIZE(reader) && status >= 0; i++) {
+        status = fbink_fill_rect_gray(display->descriptor,
+                                      &display->config,
+                                      &reader[i].rect,
+                                      false,
+                                      reader[i].shade);
+    }
+    display->text.style = FNT_REGULAR;
+    display->text.size_px = width / DETAIL_SIZE_DIVISOR;
+    display->text.margins.top =
+        height * DETAIL_TOP_PERCENT / PERCENT_SCALE;
+    display->text.margins.bottom =
+        stage == DISPLAY_IDLE ? height / 10 : height / 3;
+    display->config.fg_color = FG_GRAY4;
+    if (status >= 0) {
+        status = fbink_update_pen_colors(&display->config);
+    }
+    if (status >= 0 && detail && *detail) {
         status = fbink_print_ot(display->descriptor,
-                                line->text,
+                                detail,
                                 &display->text,
                                 &display->config,
                                 NULL);
-        if (status < 0) {
-            return status;
-        }
-        display->config.is_cleared = false;
     }
-    return fbink_refresh(display->descriptor, 0, 0, 0, 0, &display->config);
+    display->config.fg_color = FG_BLACK;
+    if (status >= 0) {
+        status = fbink_update_pen_colors(&display->config);
+    }
+    unsigned gap = width / 50;
+    unsigned segment = (width * 8 / 10 - gap * 2) / 3;
+
+    for (unsigned i = 0; stage != DISPLAY_IDLE && i < 3 && status >= 0;
+         i++) {
+        FBInkRect bar = {.left = x + i * (segment + gap),
+                         .top = height * BAR_TOP_PERCENT / PERCENT_SCALE,
+                         .width = segment,
+                         .height = width / 150};
+
+        status = fbink_fill_rect_gray(display->descriptor,
+                                      &display->config,
+                                      &bar,
+                                      false,
+                                      i < (unsigned)stage ? 0 : 221);
+        display->text.size_px = width / STAGE_SIZE_DIVISOR;
+        display->text.style = i + 1 == (unsigned)stage ? FNT_BOLD
+                                                       : FNT_REGULAR;
+        display->text.margins.top = bar.top + width / 40;
+        display->text.margins.bottom = 0;
+        display->text.margins.left = bar.left;
+        display->text.margins.right = width - bar.left - segment;
+        if (status >= 0) {
+            status = fbink_print_ot(display->descriptor,
+                                    labels[i],
+                                    &display->text,
+                                    &display->config,
+                                    NULL);
+        }
+    }
+    display->text.size_px = width / STAGE_SIZE_DIVISOR;
+    display->text.style = FNT_REGULAR;
+    display->text.margins.top =
+        height * FOOTER_TOP_PERCENT / PERCENT_SCALE;
+    display->text.margins.bottom = 0;
+    display->text.margins.left = display->text.margins.right = x;
+    if (status >= 0) {
+        status = fbink_print_ot(display->descriptor,
+                                "Oxygen",
+                                &display->text,
+                                &display->config,
+                                NULL);
+    }
+    return status < 0
+               ? status
+               : fbink_refresh(display->descriptor,
+                               0,
+                               0,
+                               0,
+                               0,
+                               &display->config);
 }
 
 int display_status(const char *title,
