@@ -3,6 +3,7 @@ project(gold VERSION 0.1.0 LANGUAGES C)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
+set(GOLD_RELEASE_VERSION "${PROJECT_VERSION}" CACHE STRING "Version reported by Gold")
 
 set(asset_header "")
 foreach(pair "development_key|pubdevkey01.pem" "gold_upstart|gold.conf" "gold_init|gold.init")
@@ -86,7 +87,7 @@ add_executable(gold
     src/platform/usb.c
 )
 target_include_directories(gold PRIVATE src)
-target_compile_definitions(gold PRIVATE _XOPEN_SOURCE=700 _DARWIN_C_SOURCE GOLD_VERSION="${PROJECT_VERSION}")
+target_compile_definitions(gold PRIVATE _XOPEN_SOURCE=700 _DARWIN_C_SOURCE GOLD_VERSION="${GOLD_RELEASE_VERSION}")
 target_compile_options(gold PRIVATE -Wall -Wextra -Wpedantic -Werror)
 target_link_libraries(gold PRIVATE cjson ubox openlipc SQLite::SQLite3 m ${CMAKE_DL_LIBS})
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")

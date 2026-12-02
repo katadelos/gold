@@ -1,0 +1,81 @@
+name: Build Gold
+
+on:
+  push:
+    branches: [master]
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [kindle5, kindlepw2, kindlehf]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Install build tools
+        run: sudo apt-get update && sudo apt-get install -y ninja-build zstd
+
+      - name: Download koxtoolchain
+        env:
+          KOXTOOLCHAIN_RELEASE: '2026.08'
+        run: |
+          curl --fail --location --retry 5 --retry-all-errors \
+            --output "$RUNNER_TEMP/toolchain.tar.zst" \
+            "https://github.com/koreader/koxtoolchain/releases/download/$KOXTOOLCHAIN_RELEASE/${{ matrix.platform }}.tar.zst"
+          mkdir -p "$RUNNER_TEMP/toolchains"
+          tar --zstd -xf "$RUNNER_TEMP/toolchain.tar.zst" -C "$RUNNER_TEMP/toolchains"
+
+      - name: Build and package
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          if [[ "$GITHUB_REF_TYPE" != tag ]]; then
+            version="0.1.0-dev"
+          fi
+          python3 scripts/build-device.py \
+            --platform "${{ matrix.platform }}" \
+            --toolchain-root "$RUNNER_TEMP/toolchains/x-tools" \
+            --output "$RUNNER_TEMP/gold-build" \
+            --version "$version" \
+            --jobs 2
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gold-${{ matrix.platform }}
+          path: ${{ runner.temp }}/gold-build/dist/*.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: gold-*
+          path: dist
+          merge-multiple: true
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          assets=(dist/*.tar.gz)
+          test "${#assets[@]}" -eq 3
+          options=(--verify-tag --title "$GITHUB_REF_NAME" --notes '')
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            options+=(--prerelease)
+          fi
+          gh release create "$GITHUB_REF_NAME" "${assets[@]}" "${options[@]}"
