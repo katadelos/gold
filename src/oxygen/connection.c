@@ -63,18 +63,25 @@ static const char *begin_apps(struct connection *connection) {
                    ? "Cannot display app installation progress"
                    : NULL;
     }
-    if (release_screen(&connection->screen)) {
-        return "Cannot restore the Kindle library";
-    }
     if (hold_awake()) {
         return "Cannot keep the Kindle awake";
     }
-    return NULL;
+    return display_status("Setting up your Kindle",
+                          "Installing your apps.\nKeep USB connected until Oxygen finishes.",
+                          DISPLAY_CONNECT)
+               ? "Cannot display app installation progress"
+               : NULL;
 }
 
 static const char *end_apps(struct connection *connection, cJSON *reply) {
-    if (connection->management && display_management(false)) {
-        return "Cannot display management status";
+    if (connection->management) {
+        if (display_management(false)) {
+            return "Cannot display management status";
+        }
+    } else if (display_status("Setting up your Kindle",
+                              "Finishing setup in Oxygen.\nKeep USB connected.",
+                              DISPLAY_CONNECT)) {
+        return "Cannot display setup progress";
     }
     cJSON *refresh = cJSON_AddObjectToObject(reply, "libraryRefresh");
     int status = refresh_library(connection->kindle4);
@@ -330,7 +337,7 @@ static const char *prepare_connection(struct connection_server *server,
                      : display_status("Continue in Oxygen",
                                       "Connect your Kindle to your computer.\n"
                                       "Choose and install your apps in Oxygen.",
-                                      DISPLAY_IDLE);
+                                      DISPLAY_CONNECT);
 
     return status ? "Cannot display connection status" : NULL;
 }
