@@ -25,7 +25,7 @@ enum {
     DETAIL_TOP_PERCENT = 44,
     STAGE_SIZE_DIVISOR = 38,
     BAR_TOP_PERCENT = 68,
-    FOOTER_TOP_PERCENT = 92,
+    FOOTER_TOP_PERCENT = 90,
     PERCENT_SCALE = 100,
 };
 
@@ -155,7 +155,7 @@ static int draw_status(struct display *display,
                                     NULL);
         }
     }
-    display->text.size_px = width / STAGE_SIZE_DIVISOR;
+    display->text.size_px = width / TITLE_SIZE_DIVISOR;
     display->text.style = FNT_REGULAR;
     display->text.margins.top =
         height * FOOTER_TOP_PERCENT / PERCENT_SCALE;
