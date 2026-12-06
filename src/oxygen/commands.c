@@ -18,7 +18,8 @@
 
 enum {
     REPLY_CAPACITY = 16384,
-    REQUEST_TIMEOUT_SECONDS = 120
+    REQUEST_TIMEOUT_SECONDS = 120,
+    ANNOUNCE_TIMEOUT_SECONDS = 5
 };
 
 struct connection_request {
@@ -27,6 +28,7 @@ struct connection_request {
 };
 
 static const struct connection_request requests[] = {
+    [COMMAND_CONNECTED] = {"connected", COMMAND_UNKNOWN},
     [COMMAND_BEGIN_APPS] = {"begin-apps", COMMAND_UNKNOWN},
     [COMMAND_END_APPS] = {"end-apps", COMMAND_UNKNOWN},
     [COMMAND_SETUP_FINISH] = {"setup-finish", COMMAND_CLOSE_SETUP},
@@ -108,7 +110,8 @@ int write_connection_line(FILE *stream, const char *line) {
 }
 
 static cJSON *request_connection(const struct pairing *pairing,
-                                 enum connection_action action) {
+                                 enum connection_action action,
+                                 unsigned timeout_seconds) {
     char path[PATH_MAX];
     char line[REPLY_CAPACITY];
     cJSON *reply = NULL;
@@ -125,7 +128,7 @@ static cJSON *request_connection(const struct pairing *pairing,
     if (socket_fd < 0) {
         return NULL;
     }
-    FILE *stream = connection_stream(socket_fd, REQUEST_TIMEOUT_SECONDS);
+    FILE *stream = connection_stream(socket_fd, timeout_seconds);
 
     if (!stream) {
         return NULL;
@@ -140,6 +143,14 @@ close_stream:
     return reply;
 }
 
+void announce_connection(const struct pairing *pairing) {
+    cJSON *reply = request_connection(pairing,
+                                      COMMAND_CONNECTED,
+                                      ANNOUNCE_TIMEOUT_SECONDS);
+
+    cJSON_Delete(reply);
+}
+
 int connection_command(const struct device *device,
                        const struct pairing *pairing,
                        const char *command) {
@@ -148,7 +159,8 @@ int connection_command(const struct device *device,
                        "Connection commands require root on a Kindle");
     }
     enum connection_action action = parse_connection_action(command);
-    cJSON *reply = request_connection(pairing, action);
+    cJSON *reply =
+        request_connection(pairing, action, REQUEST_TIMEOUT_SECONDS);
 
     if (!reply) {
         return failure("connection", strerror(errno));
@@ -169,7 +181,7 @@ int connection_command(const struct device *device,
     if (getchar() != EOF || ferror(stdin)) {
         return 1;
     }
-    reply = request_connection(pairing, action);
+    reply = request_connection(pairing, action, REQUEST_TIMEOUT_SECONDS);
     status = !cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(reply, "success"));
     if (status) {
         fprintf(stderr, "Could not close the Oxygen connection\n");

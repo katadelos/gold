@@ -57,6 +57,13 @@ static int display_management(bool installing) {
     return display_status("Connected to Oxygen", detail, DISPLAY_IDLE);
 }
 
+static int display_management_waiting(void) {
+    return display_status("Ready to connect",
+                          "Connect USB and open Oxygen on your computer.\n"
+                          "You can manage apps once it connects.",
+                          DISPLAY_IDLE);
+}
+
 static const char *begin_apps(struct connection *connection) {
     if (connection->management) {
         return display_management(true)
@@ -95,6 +102,11 @@ static const char *handle_command(enum connection_action action,
                                   cJSON *reply,
                                   enum connection_disposition *disposition) {
     switch (action) {
+    case COMMAND_CONNECTED:
+        if (connection->management && display_management(false)) {
+            return "Cannot display management status";
+        }
+        return NULL;
     case COMMAND_BEGIN_APPS:
         return begin_apps(connection);
     case COMMAND_END_APPS:
@@ -333,7 +345,7 @@ static const char *prepare_connection(struct connection_server *server,
         return error;
     }
     int status = connection->management
-                     ? display_management(false)
+                     ? display_management_waiting()
                      : display_status("Continue in Oxygen",
                                       "Connect your Kindle to your computer.\n"
                                       "Choose and install your apps in Oxygen.",

@@ -13,6 +13,7 @@
 #include "gold.h"
 #include "install/bundle.h"
 #include "install/receipt.h"
+#include "oxygen/connection.h"
 #include "oxygen/pairing.h"
 #include "oxygen/setup.h"
 #include "platform/device.h"
@@ -35,18 +36,22 @@ int setup_status(const struct device *device, const struct pairing *pairing) {
     if (receipt < 0) {
         return failure("setup-status", strerror(errno));
     }
+    bool installed = receipt && !inspection.minimal && inspection.opkg &&
+                     inspection.oxide;
     cJSON *reply = cJSON_CreateObject();
 
     cJSON_AddBoolToObject(reply, "success", true);
     cJSON_AddStringToObject(reply, "session", pairing->session);
     cJSON_AddBoolToObject(reply, "finished", pairing->finished);
     cJSON_AddBoolToObject(reply, "management", pairing->finished);
-    cJSON_AddBoolToObject(reply,
-                          "installed",
-                          receipt && !inspection.minimal && inspection.opkg &&
-                              inspection.oxide);
+    cJSON_AddBoolToObject(reply, "installed", installed);
     cJSON_AddItemToObject(reply, "device", device_reply(device, &inspection));
-    return print_reply(reply);
+    int status = print_reply(reply);
+
+    if (!status && pairing->finished && installed) {
+        announce_connection(pairing);
+    }
+    return status;
 }
 
 static bool cleanup_path(const char *path) {

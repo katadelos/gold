@@ -9,6 +9,7 @@
 
 enum connection_action {
     COMMAND_UNKNOWN,
+    COMMAND_CONNECTED,
     COMMAND_BEGIN_APPS,
     COMMAND_END_APPS,
     COMMAND_SETUP_FINISH,
@@ -39,6 +40,7 @@ extern int connection_path(const struct pairing *pairing, char path[PATH_MAX]);
 extern FILE *connection_stream(int socket_fd, unsigned timeout_seconds);
 extern int read_connection_line(FILE *stream, size_t capacity, char *line);
 extern int write_connection_line(FILE *stream, const char *line);
+extern void announce_connection(const struct pairing *pairing);
 
 /* Serve while the caller retains ownership of the screen and USB. */
 extern int run_connection(const struct migration *installation,
