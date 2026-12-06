@@ -506,9 +506,11 @@ static int remove_kmc_files(bool rootless) {
         "/mnt/us/kmc/kpm/packages/tmp",
     };
 
-    if (!rootless && (remove_file("/etc/upstart/kmc.conf") ||
+    /* Keep the job definition available until Upstart has stopped it. */
+    if (!rootless && (stop_job("kmc") ||
+                      remove_file("/etc/upstart/kmc.conf") ||
                       remove_file("/etc/upstart/kmc.conf.gold-disabled") ||
-                      stop_job("kmc") || restore_reset())) {
+                      restore_reset())) {
         return -1;
     }
     if (remove_kmc_links() || remove_identified_copies(rootless) ||
